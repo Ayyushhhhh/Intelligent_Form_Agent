@@ -1,132 +1,188 @@
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { Badge } from "@/components/ui/badge"
+import { useState, useEffect } from "react"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { BarChart3, TrendingUp, Files, Download } from "lucide-react"
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
-
-interface AnalysisInsight {
-  title: string
-  description: string
-  type: 'trend' | 'comparison' | 'anomaly'
-  confidence: number
-}
+import { Badge } from "@/components/ui/badge"
+import { TrendingUp, AlertTriangle, GitCompare, FileText, Download } from "lucide-react"
+import ConfidenceIndicator from "./ConfidenceIndicator"
+import { getAnalysis } from "@/lib/api"
+import type { AnalysisInsight } from "@shared/schema"
 
 interface AnalysisPanelProps {
   formIds: string[]
-  insights: AnalysisInsight[]
-  onGenerateReport: () => void
 }
 
-export default function AnalysisPanel({ formIds, insights, onGenerateReport }: AnalysisPanelProps) {
-  // //todo: remove mock functionality - mock chart data
-  const chartData = [
-    { category: 'Tax Forms', count: 5, confidence: 0.92 },
-    { category: 'Applications', count: 3, confidence: 0.87 },
-    { category: 'Surveys', count: 2, confidence: 0.94 },
-    { category: 'Contracts', count: 1, confidence: 0.78 }
-  ]
+export default function AnalysisPanel({ formIds }: AnalysisPanelProps) {
+  const [insights, setInsights] = useState<AnalysisInsight[]>([])
+  const [isGenerating, setIsGenerating] = useState(false)
+  const [hasGenerated, setHasGenerated] = useState(false)
 
-  const getInsightIcon = (type: string) => {
-    switch (type) {
-      case 'trend':
-        return <TrendingUp className="w-4 h-4" />
-      case 'comparison':
-        return <Files className="w-4 h-4" />
-      case 'anomaly':
-        return <BarChart3 className="w-4 h-4" />
-      default:
-        return <BarChart3 className="w-4 h-4" />
+  const handleGenerateReport = async () => {
+    if (formIds.length === 0) return
+
+    setIsGenerating(true)
+    try {
+      const analysisInsights = await getAnalysis(formIds)
+      setInsights(analysisInsights)
+      setHasGenerated(true)
+    } catch (error) {
+      console.error('Error generating analysis:', error)
+      setInsights([])
+    } finally {
+      setIsGenerating(false)
     }
   }
 
-  const getInsightColor = (confidence: number) => {
-    if (confidence >= 0.9) return 'text-green-600 dark:text-green-400'
-    if (confidence >= 0.7) return 'text-yellow-600 dark:text-yellow-400'
-    return 'text-red-600 dark:text-red-400'
+  useEffect(() => {
+    // Auto-generate when formIds change and we have forms
+    if (formIds.length > 0 && !hasGenerated) {
+      handleGenerateReport()
+    }
+  }, [formIds])
+
+  const getIcon = (type: string) => {
+    switch (type) {
+      case 'trend': return <TrendingUp className="w-5 h-5" />
+      case 'anomaly': return <AlertTriangle className="w-5 h-5" />
+      case 'comparison': return <GitCompare className="w-5 h-5" />
+      default: return <FileText className="w-5 h-5" />
+    }
+  }
+
+  const getTypeColor = (type: string) => {
+    switch (type) {
+      case 'trend': return 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+      case 'anomaly': return 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400'
+      case 'comparison': return 'bg-green-500/10 text-green-600 dark:text-green-400'
+      default: return 'bg-muted'
+    }
+  }
+
+  if (formIds.length === 0) {
+    return (
+      <Card data-testid="panel-analysis">
+        <CardHeader>
+          <CardTitle>Cross-Document Analysis</CardTitle>
+          <CardDescription>Upload multiple forms to unlock AI-powered insights</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="text-center py-12 text-muted-foreground">
+            <GitCompare className="w-12 h-12 mx-auto mb-4 opacity-50" />
+            <p>No forms available for analysis</p>
+            <p className="text-sm mt-2">Upload at least one form to get started</p>
+          </div>
+        </CardContent>
+      </Card>
+    )
   }
 
   return (
-    <div className="space-y-6" data-testid="panel-analysis">
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="flex items-center gap-2">
-              <BarChart3 className="w-5 h-5 text-primary" />
-              Cross-Document Analysis
-            </CardTitle>
-            <Badge variant="secondary">
-              {formIds.length} documents
-            </Badge>
+    <Card data-testid="panel-analysis">
+      <CardHeader>
+        <div className="flex items-start justify-between">
+          <div>
+            <CardTitle>Cross-Document Analysis</CardTitle>
+            <CardDescription>
+              AI-powered insights across {formIds.length} form{formIds.length !== 1 ? 's' : ''}
+            </CardDescription>
           </div>
-        </CardHeader>
-        
-        <CardContent>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="category" fontSize={12} />
-                <YAxis fontSize={12} />
-                <Tooltip 
-                  formatter={(value, name) => [
-                    name === 'count' ? `${value} forms` : `${Math.round(Number(value) * 100)}%`,
-                    name === 'count' ? 'Count' : 'Avg Confidence'
-                  ]}
-                />
-                <Bar dataKey="count" fill="hsl(var(--primary))" />
-              </BarChart>
-            </ResponsiveContainer>
+          <Button 
+            onClick={handleGenerateReport}
+            disabled={isGenerating}
+            size="sm"
+            data-testid="button-generate-report"
+          >
+            {isGenerating ? (
+              <>
+                <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin mr-2"></div>
+                Analyzing...
+              </>
+            ) : (
+              <>
+                <Download className="w-4 h-4 mr-2" />
+                {hasGenerated ? 'Regenerate' : 'Generate Report'}
+              </>
+            )}
+          </Button>
+        </div>
+      </CardHeader>
+      
+      <CardContent className="space-y-4">
+        {isGenerating && (
+          <div className="text-center py-12">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
+            <p className="text-muted-foreground">Analyzing your forms...</p>
+            <p className="text-sm text-muted-foreground mt-2">This may take a moment</p>
           </div>
-        </CardContent>
-      </Card>
+        )}
 
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle>Key Insights</CardTitle>
-            <Button 
-              variant="outline" 
-              size="sm"
-              onClick={() => {
-                console.log('Generating analysis report')
-                onGenerateReport()
-              }}
-              data-testid="button-generate-report"
-            >
-              <Download className="w-4 h-4 mr-1" />
-              Generate Report
-            </Button>
+        {!isGenerating && insights.length === 0 && hasGenerated && (
+          <div className="text-center py-12 text-muted-foreground">
+            <p>No insights generated</p>
+            <p className="text-sm mt-2">Try uploading more forms or regenerate the analysis</p>
           </div>
-        </CardHeader>
-        
-        <CardContent>
-          <div className="space-y-4">
-            {insights.map((insight, index) => (
-              <div 
-                key={index} 
-                className="p-4 rounded-lg border hover-elevate"
-                data-testid={`insight-${index}`}
-              >
-                <div className="flex items-start gap-3">
-                  <div className={`p-2 rounded-lg ${getInsightColor(insight.confidence)} bg-current/10`}>
-                    {getInsightIcon(insight.type)}
-                  </div>
-                  <div className="flex-1">
-                    <h4 className="font-semibold mb-1">{insight.title}</h4>
-                    <p className="text-sm text-muted-foreground mb-2">{insight.description}</p>
-                    <Badge 
-                      variant="secondary" 
-                      className={`text-xs ${getInsightColor(insight.confidence)}`}
-                    >
-                      {Math.round(insight.confidence * 100)}% confidence
-                    </Badge>
-                  </div>
-                </div>
+        )}
+
+        {!isGenerating && insights.length === 0 && !hasGenerated && (
+          <div className="text-center py-12 text-muted-foreground">
+            <GitCompare className="w-12 h-12 mx-auto mb-4 opacity-50" />
+            <p>Click "Generate Report" to analyze your forms</p>
+          </div>
+        )}
+
+        {!isGenerating && insights.length > 0 && (
+          <>
+            <div className="grid gap-4">
+              {insights.map((insight, idx) => (
+                <Card key={idx} className="hover-elevate" data-testid={`insight-${idx}`}>
+                  <CardHeader className="pb-3">
+                    <div className="flex items-start gap-3">
+                      <div className={`p-2 rounded-md ${getTypeColor(insight.type)}`}>
+                        {getIcon(insight.type)}
+                      </div>
+                      <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-1">
+                          <CardTitle className="text-base">{insight.title}</CardTitle>
+                          <Badge 
+                            variant="secondary" 
+                            className="capitalize"
+                          >
+                            {insight.type}
+                          </Badge>
+                        </div>
+                        <CardDescription className="mt-1">{insight.description}</CardDescription>
+                      </div>
+                      <ConfidenceIndicator confidence={insight.confidence} size="sm" />
+                    </div>
+                  </CardHeader>
+                </Card>
+              ))}
+            </div>
+
+            <div className="pt-4 border-t">
+              <div className="flex items-center justify-between text-sm text-muted-foreground">
+                <p>Analysis generated from {formIds.length} documents</p>
+                <Button 
+                  variant="outline" 
+                  size="sm"
+                  onClick={() => {
+                    const report = JSON.stringify({ insights, formIds, timestamp: new Date().toISOString() }, null, 2)
+                    const blob = new Blob([report], { type: 'application/json' })
+                    const url = URL.createObjectURL(blob)
+                    const a = document.createElement('a')
+                    a.href = url
+                    a.download = 'analysis-report.json'
+                    a.click()
+                  }}
+                  data-testid="button-export-analysis"
+                >
+                  <Download className="w-4 h-4 mr-2" />
+                  Export Report
+                </Button>
               </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-    </div>
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
   )
 }

@@ -1,66 +1,67 @@
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Send, Bot, User } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-
-interface ChatMessage {
-  id: string
-  role: 'user' | 'assistant'
-  content: string
-  timestamp: string
-  confidence?: number
-  citations?: string[]
-}
+import { sendChatMessage, getChatHistory } from "@/lib/api"
+import type { ChatMessage } from "@shared/schema"
 
 interface ChatInterfaceProps {
   formIds: string[]
-  onSendMessage: (message: string) => void
 }
 
-export default function ChatInterface({ formIds, onSendMessage }: ChatInterfaceProps) {
+export default function ChatInterface({ formIds }: ChatInterfaceProps) {
   const [message, setMessage] = useState('')
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: '1',
-      role: 'assistant',
-      content: 'Hello! I\'m FormMind AI. Ask me anything about your uploaded forms - I can extract data, answer questions, or provide insights across multiple documents.',
-      timestamp: new Date().toLocaleTimeString(),
-    }
-  ])
+  const [messages, setMessages] = useState<ChatMessage[]>([])
   const [isLoading, setIsLoading] = useState(false)
+  const [loadingHistory, setLoadingHistory] = useState(true)
+
+  useEffect(() => {
+    loadChatHistory()
+  }, [formIds])
+
+  const loadChatHistory = async () => {
+    try {
+      const history = await getChatHistory(formIds)
+      setMessages(history)
+    } catch (error) {
+      console.error('Error loading chat history:', error)
+      // Set welcome message if history fails to load
+      setMessages([{
+        id: '1',
+        role: 'assistant',
+        content: 'Hello! I\'m FormMind AI. Ask me anything about your uploaded forms - I can extract data, answer questions, or provide insights across multiple documents.',
+        timestamp: new Date().toISOString(),
+      }])
+    } finally {
+      setLoadingHistory(false)
+    }
+  }
 
   const handleSend = async () => {
     if (!message.trim() || isLoading) return
 
-    const userMessage: ChatMessage = {
-      id: Date.now().toString(),
-      role: 'user',
-      content: message,
-      timestamp: new Date().toLocaleTimeString()
-    }
-
-    setMessages(prev => [...prev, userMessage])
+    const userMessageContent = message
     setMessage('')
     setIsLoading(true)
-    
-    console.log('Sending message:', message)
-    onSendMessage(message)
 
-    // //todo: remove mock functionality - simulate AI response
-    setTimeout(() => {
-      const aiResponse: ChatMessage = {
-        id: (Date.now() + 1).toString(),
-        role: 'assistant', 
-        content: `Based on your uploaded forms, here's what I found: The documents contain information about ${formIds.length > 0 ? 'tax filing requirements' : 'various form fields'}. I can help extract specific data points or compare information across documents.`,
-        timestamp: new Date().toLocaleTimeString(),
-        confidence: 0.87,
-        citations: formIds.slice(0, 2)
-      }
-      setMessages(prev => [...prev, aiResponse])
+    try {
+      const assistantMessage = await sendChatMessage(userMessageContent, formIds)
+      
+      // Reload chat history to get both user and assistant messages
+      await loadChatHistory()
+    } catch (error) {
+      console.error('Error sending message:', error)
+      setMessages(prev => [...prev, {
+        id: Date.now().toString(),
+        role: 'assistant',
+        content: 'Sorry, I encountered an error processing your message. Please try again.',
+        timestamp: new Date().toISOString(),
+      }])
+    } finally {
       setIsLoading(false)
-    }, 1500)
+    }
   }
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
@@ -70,17 +71,47 @@ export default function ChatInterface({ formIds, onSendMessage }: ChatInterfaceP
     }
   }
 
+  const formatTime = (timestamp: string) => {
+    try {
+      return new Date(timestamp).toLocaleTimeString()
+    } catch {
+      return timestamp
+    }
+  }
+
+  if (loadingHistory) {
+    return (
+      <Card className="h-96 flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto mb-2"></div>
+          <p className="text-sm text-muted-foreground">Loading chat...</p>
+        </div>
+      </Card>
+    )
+  }
+
   return (
     <Card className="h-96 flex flex-col" data-testid="interface-chat">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2">
           <Bot className="w-5 h-5 text-primary" />
           FormMind Chat
+          {formIds.length > 0 && (
+            <Badge variant="secondary" className="ml-auto">
+              {formIds.length} form{formIds.length !== 1 ? 's' : ''}
+            </Badge>
+          )}
         </CardTitle>
       </CardHeader>
       
       <CardContent className="flex-1 flex flex-col">
         <div className="flex-1 overflow-y-auto space-y-4 mb-4">
+          {messages.length === 0 && (
+            <div className="text-center text-muted-foreground py-8">
+              <Bot className="w-12 h-12 mx-auto mb-2 opacity-50" />
+              <p>No messages yet. Start a conversation!</p>
+            </div>
+          )}
           {messages.map((msg) => (
             <div 
               key={msg.id} 
@@ -92,22 +123,15 @@ export default function ChatInterface({ formIds, onSendMessage }: ChatInterfaceP
                   ? 'bg-primary text-primary-foreground ml-auto' 
                   : 'bg-muted'
                 }`}>
-                  <p className="text-sm">{msg.content}</p>
-                  {msg.confidence && (
-                    <div className="mt-2 flex items-center gap-2">
-                      <Badge variant="secondary" className="text-xs">
-                        Confidence: {Math.round(msg.confidence * 100)}%
-                      </Badge>
-                    </div>
-                  )}
-                  {msg.citations && (
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      Sources: {msg.citations.join(', ')}
+                  <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
+                  {msg.citations && msg.citations.length > 0 && (
+                    <div className="mt-2 text-xs opacity-75">
+                      Sources: {msg.citations.map(c => c.formId).join(', ')}
                     </div>
                   )}
                 </div>
                 <div className="text-xs text-muted-foreground mt-1 text-center">
-                  {msg.timestamp}
+                  {formatTime(msg.timestamp)}
                 </div>
               </div>
               <div className={`w-6 h-6 rounded-full flex items-center justify-center ${msg.role === 'user' ? 'order-1 bg-primary' : 'order-2 bg-muted'}`}>
@@ -124,30 +148,30 @@ export default function ChatInterface({ formIds, onSendMessage }: ChatInterfaceP
                 <Bot className="w-3 h-3" />
               </div>
               <div className="bg-muted p-3 rounded-lg">
-                <div className="flex space-x-1">
-                  <div className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce"></div>
-                  <div className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce" style={{animationDelay: '0.1s'}}></div>
-                  <div className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce" style={{animationDelay: '0.2s'}}></div>
+                <div className="flex gap-1">
+                  <div className="w-2 h-2 bg-foreground/30 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></div>
+                  <div className="w-2 h-2 bg-foreground/30 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></div>
+                  <div className="w-2 h-2 bg-foreground/30 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></div>
                 </div>
               </div>
             </div>
           )}
         </div>
-        
+
         <div className="flex gap-2">
           <Textarea
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            onKeyPress={handleKeyPress}
-            placeholder="Ask about your forms..."
-            className="flex-1 min-h-0 resize-none"
+            onKeyDown={handleKeyPress}
+            placeholder={formIds.length === 0 ? "Upload forms first to chat about them..." : "Ask me anything about your forms..."}
+            className="resize-none text-sm"
             rows={2}
-            disabled={isLoading}
+            disabled={isLoading || formIds.length === 0}
             data-testid="input-chat-message"
           />
           <Button 
-            onClick={handleSend}
-            disabled={!message.trim() || isLoading}
+            onClick={handleSend} 
+            disabled={!message.trim() || isLoading || formIds.length === 0}
             size="icon"
             data-testid="button-send-message"
           >

@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useToast } from "@/hooks/use-toast";
 
 // Import components
 import Header from "@/components/Header";
@@ -16,154 +17,149 @@ import EmptyState from "@/components/EmptyState";
 import ProcessingStatus from "@/components/ProcessingStatus";
 import SummaryCard from "@/components/SummaryCard";
 
-interface FormData {
-  id: string;
-  name: string;
-  type: string;
-  status: 'processing' | 'completed' | 'error';
-  uploadedAt: string;
-  confidence?: number;
-  extractedFields?: any[];
-  summary?: any;
-}
+// Import API functions
+import { uploadForm, getAllForms, getFormData } from "@/lib/api";
+import type { FormData } from "@shared/schema";
 
 function App() {
-  const [forms, setForms] = useState<FormData[]>([
-    // //todo: remove mock functionality - Demo data for prototype
-    {
-      id: 'form-1',
-      name: 'W-2_Tax_Form_2024.pdf',
-      type: 'Tax Document',
-      status: 'completed',
-      uploadedAt: '2 hours ago',
-      confidence: 0.92,
-      extractedFields: [
-        { label: 'Employee Name', value: 'John Smith', confidence: 0.95 },
-        { label: 'SSN', value: '***-**-1234', confidence: 0.89 },
-        { label: 'Employer', value: 'Tech Corp Inc.', confidence: 0.92 },
-        { label: 'Annual Income', value: '$85,000', confidence: 0.98 },
-        { label: 'Federal Tax Withheld', value: '$12,750', confidence: 0.91 }
-      ],
-      summary: {
-        formType: 'W-2 Tax Form',
-        keyFields: [
-          { label: 'Employee', value: 'John Smith' },
-          { label: 'Employer', value: 'Tech Corp Inc.' },
-          { label: 'Year', value: '2024' },
-          { label: 'Income', value: '$85,000' }
-        ],
-        dateProcessed: '2 hours ago',
-        confidence: 0.92
-      }
-    },
-    {
-      id: 'form-2',
-      name: 'Job_Application_Form.pdf',
-      type: 'Application',
-      status: 'completed',
-      uploadedAt: '1 day ago',
-      confidence: 0.87,
-      extractedFields: [
-        { label: 'Applicant Name', value: 'Sarah Johnson', confidence: 0.93 },
-        { label: 'Position', value: 'Software Engineer', confidence: 0.95 },
-        { label: 'Experience', value: '5 years', confidence: 0.88 },
-        { label: 'Education', value: 'BS Computer Science', confidence: 0.90 }
-      ],
-      summary: {
-        formType: 'Job Application',
-        keyFields: [
-          { label: 'Applicant', value: 'Sarah Johnson' },
-          { label: 'Position', value: 'Software Engineer' },
-          { label: 'Experience', value: '5 years' }
-        ],
-        dateProcessed: '1 day ago',
-        confidence: 0.87
-      }
-    },
-    {
-      id: 'form-3',
-      name: 'Processing_Form.pdf',
-      type: 'Survey',
-      status: 'processing',
-      uploadedAt: '5 minutes ago'
-    }
-  ]);
+  const { toast } = useToast();
+  const [forms, setForms] = useState<FormData[]>([]);
+  const [selectedForm, setSelectedForm] = useState<string | null>(null);
+  const [processingFiles, setProcessingFiles] = useState<Map<string, { name: string; stage: 'uploading' | 'extracting' | 'analyzing' | 'completed'; progress: number }>>(new Map());
+  const [loading, setLoading] = useState(true);
 
-  const [selectedForm, setSelectedForm] = useState<string | null>('form-1');
-  const [processingFile, setProcessingFile] = useState<{ name: string; stage: any; progress: number } | null>(null);
+  // Load forms on mount
+  useEffect(() => {
+    loadForms();
+  }, []);
 
-  const handleFileUpload = (files: File[]) => {
-    console.log('Files uploaded:', files.length);
-    
-    files.forEach((file, index) => {
-      const newForm: FormData = {
-        id: `form-${Date.now()}-${index}`,
-        name: file.name,
-        type: 'Unknown',
-        status: 'processing',
-        uploadedAt: 'Just now'
-      };
-      
-      setForms(prev => [...prev, newForm]);
-      
-      // //todo: remove mock functionality - Simulate processing stages
-      setProcessingFile({ name: file.name, stage: 'uploading', progress: 0 });
-      
-      let progress = 0;
-      const interval = setInterval(() => {
-        progress += Math.random() * 20;
-        if (progress >= 100) {
-          progress = 100;
-          clearInterval(interval);
-          setProcessingFile(null);
-          
-          // Update form to completed status
-          setForms(prev => prev.map(form => 
-            form.id === newForm.id 
-              ? { ...form, status: 'completed' as const, confidence: 0.85 + Math.random() * 0.1 }
-              : form
-          ));
+  // Poll for form updates
+  useEffect(() => {
+    const interval = setInterval(() => {
+      loadForms();
+    }, 3000); // Poll every 3 seconds
+
+    return () => clearInterval(interval);
+  }, []);
+
+  const loadForms = async () => {
+    try {
+      const allForms = await getAllForms();
+      setForms(allForms);
+      setLoading(false);
+
+      // Update selected form data if needed
+      if (selectedForm) {
+        const updatedForm = allForms.find(f => f.id === selectedForm);
+        if (!updatedForm || updatedForm.status === 'completed') {
+          // Form completed, stop any processing animation
+          setProcessingFiles(prev => {
+            const next = new Map(prev);
+            next.delete(selectedForm);
+            return next;
+          });
         }
-        
-        const stage = progress < 30 ? 'uploading' : progress < 70 ? 'extracting' : progress < 95 ? 'analyzing' : 'completed';
-        setProcessingFile({ name: file.name, stage, progress });
-      }, 800);
-    });
+      }
+    } catch (error) {
+      console.error('Error loading forms:', error);
+      if (loading) {
+        toast({
+          title: "Error",
+          description: "Failed to load forms",
+          variant: "destructive",
+        });
+      }
+    }
   };
 
-  const handleFormView = (formId: string) => {
+  const handleFileUpload = async (files: File[]) => {
+    for (const file of files) {
+      try {
+        // Start upload
+        setProcessingFiles(prev => new Map(prev).set(file.name, {
+          name: file.name,
+          stage: 'uploading',
+          progress: 30,
+        }));
+
+        const result = await uploadForm(file);
+        
+        // Update to extracting stage
+        setProcessingFiles(prev => new Map(prev).set(file.name, {
+          name: file.name,
+          stage: 'extracting',
+          progress: 60,
+        }));
+
+        toast({
+          title: "Upload Successful",
+          description: `${file.name} is being processed...`,
+        });
+
+        // Simulate progress updates
+        setTimeout(() => {
+          setProcessingFiles(prev => new Map(prev).set(file.name, {
+            name: file.name,
+            stage: 'analyzing',
+            progress: 90,
+          }));
+        }, 1500);
+
+        // Load forms to get the new one
+        await loadForms();
+
+      } catch (error) {
+        console.error('Error uploading file:', error);
+        setProcessingFiles(prev => {
+          const next = new Map(prev);
+          next.delete(file.name);
+          return next;
+        });
+        
+        toast({
+          title: "Upload Failed",
+          description: `Failed to upload ${file.name}`,
+          variant: "destructive",
+        });
+      }
+    }
+  };
+
+  const handleFormView = async (formId: string) => {
     setSelectedForm(formId);
-    console.log('Viewing form:', formId);
+    
+    // Fetch full form data if not already loaded
+    try {
+      const formData = await getFormData(formId);
+      setForms(prev => prev.map(f => f.id === formId ? formData : f));
+    } catch (error) {
+      console.error('Error loading form details:', error);
+    }
   };
 
   const handleFormAnalyze = (formId: string) => {
     setSelectedForm(formId);
-    console.log('Analyzing form:', formId);
   };
-
-  const mockInsights = [
-    {
-      title: 'Consistent Income Reporting',
-      description: 'Tax documents show steady income growth over multiple years.',
-      type: 'trend' as const,
-      confidence: 0.94
-    },
-    {
-      title: 'Cross-Document Validation',
-      description: 'Employee information matches across all uploaded forms.',
-      type: 'comparison' as const,
-      confidence: 0.91
-    },
-    {
-      title: 'Data Quality Alert',
-      description: 'Some handwritten sections detected with lower confidence scores.',
-      type: 'anomaly' as const,
-      confidence: 0.78
-    }
-  ];
 
   const selectedFormData = forms.find(f => f.id === selectedForm);
   const completedForms = forms.filter(f => f.status === 'completed');
+  const processingFilesArray = Array.from(processingFiles.values());
+
+  if (loading) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <div className="min-h-screen bg-background flex items-center justify-center">
+            <div className="text-center">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
+              <p className="text-muted-foreground">Loading your forms...</p>
+            </div>
+          </div>
+          <Toaster />
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+  }
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -172,8 +168,8 @@ function App() {
           <Header />
           
           <div className="container mx-auto p-6">
-            {forms.length === 0 ? (
-              <EmptyState onUploadClick={() => {/* Focus upload zone */}} />
+            {forms.length === 0 && processingFilesArray.length === 0 ? (
+              <EmptyState onUploadClick={() => {}} />
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Left Panel - Form Library */}
@@ -182,17 +178,18 @@ function App() {
                     <h2 className="text-lg font-semibold mb-4" data-testid="text-section-upload">Upload New Forms</h2>
                     <FileUploadZone 
                       onFileUpload={handleFileUpload}
-                      isProcessing={!!processingFile}
+                      isProcessing={processingFilesArray.length > 0}
                     />
                   </div>
 
-                  {processingFile && (
+                  {processingFilesArray.map((file) => (
                     <ProcessingStatus
-                      fileName={processingFile.name}
-                      stage={processingFile.stage}
-                      progress={processingFile.progress}
+                      key={file.name}
+                      fileName={file.name}
+                      stage={file.stage}
+                      progress={file.progress}
                     />
-                  )}
+                  ))}
 
                   <div>
                     <h2 className="text-lg font-semibold mb-4" data-testid="text-section-forms">Your Forms ({forms.length})</h2>
@@ -229,9 +226,31 @@ function App() {
                         <ExtractedDataView
                           formId={selectedFormData.id}
                           fields={selectedFormData.extractedFields}
-                          onExport={() => console.log('Export data for', selectedFormData.id)}
-                          onHighlight={(field) => console.log('Highlight field:', field.label)}
+                          onExport={() => {
+                            const dataStr = JSON.stringify(selectedFormData.extractedFields, null, 2);
+                            const blob = new Blob([dataStr], { type: 'application/json' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `${selectedFormData.name}_extracted.json`;
+                            a.click();
+                            toast({
+                              title: "Export Successful",
+                              description: "Data exported as JSON",
+                            });
+                          }}
+                          onHighlight={(field) => {
+                            toast({
+                              title: "Field Highlighted",
+                              description: `Showing: ${field.label}`,
+                            });
+                          }}
                         />
+                      ) : selectedFormData && selectedFormData.status === 'processing' ? (
+                        <div className="text-center py-12 text-muted-foreground">
+                          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
+                          <p>Processing form...</p>
+                        </div>
                       ) : (
                         <div className="text-center py-12 text-muted-foreground">
                           Select a completed form to view extracted data
@@ -242,15 +261,12 @@ function App() {
                     <TabsContent value="chat" className="mt-6">
                       <ChatInterface
                         formIds={completedForms.map(f => f.id)}
-                        onSendMessage={(message) => console.log('Chat message:', message)}
                       />
                     </TabsContent>
                     
                     <TabsContent value="analysis" className="mt-6">
                       <AnalysisPanel
                         formIds={completedForms.map(f => f.id)}
-                        insights={mockInsights}
-                        onGenerateReport={() => console.log('Generate comprehensive report')}
                       />
                     </TabsContent>
                     
